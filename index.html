@@ -191,6 +191,12 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--ink); outlin
 .fmt { min-width: 38px; height: 34px; padding: 0 10px; border: 1px solid var(--line, currentColor); background: transparent; color: inherit; border-radius: 6px; font: 600 15px/1 var(--sans); cursor: pointer; }
 .fmt:hover { background: rgb(128 128 128 / .15); }
 .review.none { color: var(--ink-soft); }
+.spoil { max-width: 60ch; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 0; font: 400 clamp(17px, 1.6vw, 20px)/1.55 var(--sans); color: var(--ink-soft); }
+.spoil button { padding: 0; background: none; border: 0; border-bottom: 1px solid currentColor; color: var(--ink); cursor: pointer; font: 500 11px/1.6 var(--sans); letter-spacing: .14em; text-transform: uppercase; }
+.excerpt.spoil-x { font-style: italic; color: var(--ink-soft); }
+.spoil-tag { display: inline-block; margin-left: 8px; font: 500 10px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); vertical-align: middle; }
+.chk { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; font: 500 12px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
+.chk input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
 .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 16px; border-top: 1px solid var(--rule); max-width: 60ch; }
 .logged { font: 500 10.5px/1.4 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); }
 
@@ -459,6 +465,7 @@ a.btn { display: inline-block; text-decoration: none; }
         <button type="button" class="fmt" data-fmt="__" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button>
       </div>
       <textarea class="in" id="f-review" placeholder="What did you think?"></textarea>
+      <label class="chk"><input type="checkbox" id="f-spoilers"> Contains spoilers</label>
     </div>
 
     <div class="f">
@@ -579,7 +586,7 @@ a.btn { display: inline-block; text-decoration: none; }
   var state = {
     entries: [], loaded: false, canWrite: true, mode: "pending", slow: false, err: "",
     medium: "all", genre: "", sub: "", q: "", sort: "logged", lists: [],
-    open: new Set(), editing: null, confirmDel: false, confirmClear: false
+    open: new Set(), unspoiled: new Set(), editing: null, confirmDel: false, confirmClear: false
   };
   var store = null;
   var assets = null;
@@ -623,6 +630,7 @@ a.btn { display: inline-block; text-decoration: none; }
     return out;
   }
   var MG = window.__MUSIC_GENRES || {};
+  var SPOIL_RE = /^\s*\**this review may contain spoilers\.?\**\s*/i;
   function norm(id, d) {
     var mg = (d && d.medium !== "film" && MG[id]) || {};
     d = d || {};
@@ -632,7 +640,7 @@ a.btn { display: inline-block; text-decoration: none; }
     return {
       id: id, medium: d.medium === "film" ? "film" : "music", title: str(d.title), creator: str(d.creator),
       kind: str(d.kind), released: str(d.released) || mg.r || "", genre: str(d.genre) || mg.g || "",
-      subgenres: Array.isArray(d.subgenres) ? d.subgenres.map(str).filter(Boolean) : (mg.s || []).slice(), rating: r, zero: r === 0 && (d.zero === true || /^aoty/.test(id)), review: str(d.review),
+      subgenres: Array.isArray(d.subgenres) ? d.subgenres.map(str).filter(Boolean) : (mg.s || []).slice(), rating: r, zero: r === 0 && (d.zero === true || /^aoty/.test(id)), spoilers: d.spoilers === true || SPOIL_RE.test(str(d.review)), review: str(d.review).replace(SPOIL_RE, ""),
       loggedOn: str(d.loggedOn), again: d.again === true, year: /^\d{4}$/.test(str(d.year)) ? str(d.year) : "", createdAt: Number(d.createdAt) || 0, updatedAt: Number(d.updatedAt) || 0, cover: /^https:\/\/[^\s"<>]+$/.test(str(d.cover)) ? str(d.cover) : "", example: d.example === true,
       art: /^[0-9a-f]{32}$/.test(str(d.art)) ? str(d.art) : ""
     };
@@ -750,7 +758,7 @@ a.btn { display: inline-block; text-decoration: none; }
       if (!id) { missing.push(e.title); return; }
       if (e.art === id) return;
       recs.push({ id: e.id, medium: e.medium, title: e.title, creator: e.creator, kind: e.kind, released: e.released, genre: e.genre,
-        rating: e.rating, zero: !!e.zero, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: id });
+        rating: e.rating, zero: !!e.zero, spoilers: !!e.spoilers, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: id });
     });
     if (recs.length) store.upsertMany(recs);
     if (onlyMissing && !recs.length) return 0;
@@ -781,7 +789,7 @@ a.btn { display: inline-block; text-decoration: none; }
   function markDeleted(id) { try { var a = deletedSet(); if (a.indexOf(id) < 0) { a.push(id); localStorage.setItem(DEL_KEY, JSON.stringify(a.slice(-2000))); } } catch (e) {} }
   function recOf(e, art) {
     return { id: e.id, medium: e.medium, title: e.title, creator: e.creator, kind: e.kind, released: e.released, genre: e.genre,
-      rating: e.rating, zero: !!e.zero, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "",
+      rating: e.rating, zero: !!e.zero, spoilers: !!e.spoilers, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "",
       createdAt: e.createdAt, updatedAt: e.updatedAt || 0, art: art === undefined ? e.art : art };
   }
   function makeLocalStore() {
@@ -887,7 +895,7 @@ a.btn { display: inline-block; text-decoration: none; }
           } catch (err) { /* the site couldn't download it; it will show straight from the link instead */ }
         }
         var rec = { id: id, medium: e.medium, title: e.title, creator: e.creator, kind: e.kind, released: e.released, genre: e.genre,
-          rating: e.rating, zero: !!e.zero, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: e.art };
+          rating: e.rating, zero: !!e.zero, spoilers: !!e.spoilers, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: e.art };
         if (e.example) rec.example = true;
         list.push(rec);
       }
@@ -958,7 +966,7 @@ a.btn { display: inline-block; text-decoration: none; }
         var f = films[k], id = lbId(f.key);
         if (have[id]) {
           var o = cur[id], ch = false, rec = { id: o.id, medium: o.medium, title: o.title, creator: o.creator, kind: o.kind, released: o.released, genre: o.genre,
-            rating: o.rating, zero: !!o.zero, review: o.review, loggedOn: o.loggedOn, again: o.again, year: o.year || f.year, subgenres: (o.subgenres || []).slice(), cover: o.cover || "", createdAt: o.createdAt, art: o.art };
+            rating: o.rating, zero: !!o.zero, spoilers: !!o.spoilers, review: o.review, loggedOn: o.loggedOn, again: o.again, year: o.year || f.year, subgenres: (o.subgenres || []).slice(), cover: o.cover || "", createdAt: o.createdAt, art: o.art };
           if (!rec.rating && f.rating) { rec.rating = f.rating; ch = true; }
           if (!rec.review && f.review) { rec.review = f.review; ch = true; }
           if (!rec.again && f.again) { rec.again = true; ch = true; }
@@ -966,7 +974,7 @@ a.btn { display: inline-block; text-decoration: none; }
           if (ch) list.push(rec); else skipped++;
           return;
         }
-        list.push({ id: id, medium: "film", title: f.title, creator: "", kind: "Feature", released: "", genre: "", rating: f.rating, zero: !!f.zero,
+        list.push({ id: id, medium: "film", title: f.title, creator: "", kind: "Feature", released: "", genre: "", rating: f.rating, zero: !!f.zero, spoilers: !!f.spoilers,
           review: f.review, loggedOn: f.logged || today(), again: f.again, year: f.year, subgenres: [], createdAt: t0 + n, art: "" });
       });
       if (list.length) store.upsertMany(list);
@@ -1088,7 +1096,7 @@ a.btn { display: inline-block; text-decoration: none; }
           await localAssets.putWithId(aid, new Blob([b64bytes(b.content)], { type: "image/jpeg" }));
         }
         if (e.art !== aid) list.push({ id: e.id, medium: e.medium, title: e.title, creator: e.creator, kind: e.kind, released: e.released, genre: e.genre,
-          rating: e.rating, zero: !!e.zero, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: aid });
+          rating: e.rating, zero: !!e.zero, spoilers: !!e.spoilers, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: aid });
         done++;
       }
       if (list.length) store.upsertMany(list); else render();
@@ -1140,7 +1148,7 @@ a.btn { display: inline-block; text-decoration: none; }
           gs = topGenres(ar.genres);
         }
         var rec = { id: e.id, medium: e.medium, title: e.title, creator: e.creator, kind: e.kind, released: e.released, genre: e.genre,
-          rating: e.rating, zero: !!e.zero, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: e.art };
+          rating: e.rating, zero: !!e.zero, spoilers: !!e.spoilers, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: e.art };
         if (!rec.genre && gs.length) rec.genre = gs.join(", ");
         var fd = full["first-release-date"] || rg["first-release-date"] || "";
         if (!rec.released && /^\d{4}-\d{2}-\d{2}$/.test(fd)) rec.released = fd;
@@ -1204,7 +1212,7 @@ a.btn { display: inline-block; text-decoration: none; }
         if (!hit) { notFound.push(e.title); continue; }
         var d = await tmdbGet(tok, "/" + (hit.tv ? "tv" : "movie") + "/" + hit.id, { append_to_response: hit.tv ? "" : "credits" });
         var rec = { id: e.id, medium: e.medium, title: e.title, creator: e.creator, kind: e.kind, released: e.released, genre: e.genre,
-          rating: e.rating, zero: !!e.zero, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: e.art };
+          rating: e.rating, zero: !!e.zero, spoilers: !!e.spoilers, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, art: e.art };
         if (!rec.released) { var rd = hit.tv ? d.first_air_date : d.release_date; if (/^\d{4}-\d{2}-\d{2}$/.test(rd || "")) rec.released = rd; }
         if (!rec.genre && d.genres && d.genres.length) rec.genre = d.genres[0].name;
         if (!rec.creator) {
@@ -1367,12 +1375,15 @@ a.btn { display: inline-block; text-decoration: none; }
         e.creator ? h("span", { class: "by", text: e.creator }) : null,
         h("span", { class: "rating" }, stars(e.rating, 14, e.zero), h("span", { class: "num", text: isRated(e) ? e.rating.toFixed(1) : "Unrated" })),
         meta ? h("span", { class: "meta", text: meta }) : null,
-        !open && e.review ? h("span", { class: "excerpt", text: plainReview(e.review) }) : null),
+        !open && e.review ? (e.spoilers ? h("span", { class: "excerpt spoil-x", text: "This review may contain spoilers." }) : h("span", { class: "excerpt", text: plainReview(e.review) })) : null),
       h("span", { class: "tog", "aria-hidden": "true", text: open ? "–" : "+" }));
     var body = null;
     if (open) {
       body = h("div", { class: "body" },
-        e.review ? h("p", { class: "review" }, richNodes(e.review)) : h("p", { class: "review none", text: "No written review yet." }),
+        e.review ? (e.spoilers && !state.unspoiled.has(e.id)
+          ? h("p", { class: "spoil" }, h("span", { text: "This review may contain spoilers." }),
+              h("button", { type: "button", onclick: function (ev) { ev.stopPropagation(); state.unspoiled.add(e.id); renderList(); } }, "I can handle the truth"))
+          : h("p", { class: "review" }, richNodes(e.review))) : h("p", { class: "review none", text: "No written review yet." }),
         e.subgenres && e.subgenres.length ? h("p", { class: "subs", text: e.subgenres.join(" · ") }) : null,
         h("div", { class: "foot" },
           h("span", { class: "logged", text: (e.medium === "film" ? "Watched " : "Heard ") + (fmtDate(e.loggedOn) || "date unknown") + " · " + (e.medium === "film" ? (e.again ? "Rewatch" : "First watch") : (e.again ? "Relisten" : "First listen")) }),
@@ -1753,6 +1764,7 @@ a.btn { display: inline-block; text-decoration: none; }
     $("#f-subs").value = e && e.subgenres ? e.subgenres.join(", ") : "";
     rIn.value = String(e ? e.rating : 0); rZero = !!(e && e.zero && !e.rating); syncRating();
     $("#f-review").value = e ? e.review : "";
+    $("#f-spoilers").checked = !!(e && e.spoilers);
     $("#f-logged").value = e ? (e.loggedOn || today()) : today();
     $("#f-again").value = e && e.again ? "again" : "first";
     state.saved = false; formArt = e ? e.art : ""; origArt = formArt; uploadedNow = []; uploading = false;
@@ -1792,7 +1804,7 @@ a.btn { display: inline-block; text-decoration: none; }
     var obj = {
       medium: medium, title: title, creator: $("#f-creator").value.trim(), kind: $("#f-kind").value,
       released: $("#f-released").value, genre: $("#f-genre").value.trim(),
-      rating: Number(rIn.value) || 0, zero: !(Number(rIn.value) > 0) && rZero, review: $("#f-review").value.trim(),
+      rating: Number(rIn.value) || 0, zero: !(Number(rIn.value) > 0) && rZero, spoilers: $("#f-spoilers").checked, review: $("#f-review").value.trim(),
       loggedOn: $("#f-logged").value || today(), again: $("#f-again").value === "again", year: old ? old.year : "", cover: old ? old.cover || "" : "", subgenres: medium === "music" ? $("#f-subs").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean) : [], createdAt: old && old.createdAt ? old.createdAt : Date.now(),
       art: assets ? formArt : (old ? old.art : "")
     };
@@ -2013,7 +2025,7 @@ a.btn { display: inline-block; text-decoration: none; }
       if (art && LB_ART[art] && !has) { /* shown from Letterboxd, no file needed */ }
       else if (art && has) wanted[path] = 1; else art = "";
       ents.push({ id: e.id, medium: e.medium, title: e.title, creator: e.creator, kind: e.kind, released: e.released,
-        genre: e.genre, rating: e.rating, zero: !!e.zero, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, updatedAt: e.updatedAt || 0, art: art });
+        genre: e.genre, rating: e.rating, zero: !!e.zero, spoilers: !!e.spoilers, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, updatedAt: e.updatedAt || 0, art: art });
     }
     pubMsg("Making share pages...");
     var pagesWanted = {}, base = siteBase();
@@ -2024,6 +2036,7 @@ a.btn { display: inline-block; text-decoration: none; }
       var r = Number(x.rating) || 0, starTxt = (r > 0 || x.zero) ? "★★★★★".slice(0, Math.floor(r)) + (r % 1 ? "½" : "") + (r === 0 ? "0 stars" : "") : "";
       var rev = plainReview(x.review || "").replace(/\s+/g, " ").trim();
       if (rev.length > 180) rev = rev.slice(0, 177).replace(/\s+\S*$/, "") + "…";
+      if (x.spoilers && rev) rev = "This review may contain spoilers.";
       var desc = [starTxt, rev || ((x.medium === "film" ? "Watched" : "Heard") + " and logged on luciano's log.")].filter(Boolean).join(" · ");
       var img = x.art && wanted["art/" + x.art + ".jpg"] ? base + "art/" + x.art + ".jpg" : (x.art && LB_ART[x.art]) ? LB_ART[x.art] : (x.cover || base + "og.png");
       var target = "../?r=" + x.id, url = base + "r/" + x.id;
