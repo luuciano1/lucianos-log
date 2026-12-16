@@ -211,6 +211,13 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--ink); outlin
 .like-n:empty { display: none; }
 .foot .like { margin-top: 0; }
 .foot-r { display: inline-flex; align-items: center; gap: 20px; }
+.share { display: inline-flex; align-items: center; gap: 7px; padding: 4px 0; background: none; border: 0; color: var(--ink-soft); cursor: pointer; font: 500 10px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; -webkit-tap-highlight-color: transparent; transition: color .15s ease; }
+.share svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.share:hover, .share.done { color: var(--ink); }
+.share:focus-visible { outline: 1px solid var(--ink); outline-offset: 3px; }
+.entry.lit { animation: lit 1.6s ease; }
+@keyframes lit { 0%, 40% { background: rgb(128 128 128 / .12); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .entry.lit { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .like svg { transition: none; animation: none !important; } }
 
 /* year-end lists */
@@ -1359,7 +1366,7 @@ a.btn { display: inline-block; text-decoration: none; }
         e.subgenres && e.subgenres.length ? h("p", { class: "subs", text: e.subgenres.join(" · ") }) : null,
         h("div", { class: "foot" },
           h("span", { class: "logged", text: (e.medium === "film" ? "Watched " : "Heard ") + (fmtDate(e.loggedOn) || "date unknown") + " · " + (e.medium === "film" ? (e.again ? "Rewatch" : "First watch") : (e.again ? "Relisten" : "First listen")) }),
-          h("span", { class: "foot-r" }, heartBtn(e),
+          h("span", { class: "foot-r" }, shareBtn(e), heartBtn(e),
             state.canWrite ? h("button", { class: "btn ghost small", type: "button", onclick: function () { openEditor(e); } }, "Edit") : null)));
     }
     return h("li", { class: "entry", "data-id": e.id }, row, open ? null : heartBtn(e), body);
@@ -1409,6 +1416,50 @@ a.btn { display: inline-block; text-decoration: none; }
     btn.setAttribute("aria-pressed", String(on));
     btn.lastChild.textContent = n ? String(n) : "";
   }
+  /* ---------- share links ---------- */
+  var SHARE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v8h14v-8"/></svg>';
+  function siteBase() { return location.origin + location.pathname.replace(/[^\/]*$/, ""); }
+  function shareUrl(e) { return siteBase() + "r/" + encodeURIComponent(e.id); }
+  function copyText(t) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t);
+    return new Promise(function (ok, bad) {
+      var ta = document.createElement("textarea"); ta.value = t; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy") ? ok() : bad(); } catch (x) { bad(x); }
+      ta.remove();
+    });
+  }
+  function shareBtn(e) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(e.id)) return null;
+    var label = h("span", { text: "Share" });
+    var b = h("button", { class: "share", type: "button", "aria-label": "Share " + (e.title || "this entry"), title: "Share",
+      onclick: function (ev) {
+        ev.stopPropagation();
+        var url = shareUrl(e), title = (e.title || "Untitled") + (e.creator ? " — " + e.creator : "");
+        var done = function (msg) { label.textContent = msg; b.classList.add("done"); setTimeout(function () { label.textContent = "Share"; b.classList.remove("done"); }, 1800); };
+        if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+          navigator.share({ title: title + " · luciano's log", url: url }).catch(function () {});
+          return;
+        }
+        copyText(url).then(function () { done("Link copied"); }, function () { done("Couldn't copy"); });
+      } });
+    var icon = document.createElement("span"); icon.innerHTML = SHARE_ICON; icon.style.display = "inline-flex";
+    b.append(icon, label);
+    return b;
+  }
+  function openFromLink() {
+    var m = /[?&]r=([A-Za-z0-9_-]{1,64})/.exec(location.search);
+    if (!m) return;
+    var e = null;
+    for (var i = 0; i < state.entries.length; i++) if (state.entries[i].id === m[1]) { e = state.entries[i]; break; }
+    if (!e) return;
+    state.medium = "all"; state.genre = ""; state.sub = ""; state.q = ""; $("#q").value = "";
+    state.open.add(e.id); render();
+    var el = document.querySelector('.entry[data-id="' + m[1] + '"]');
+    if (el) { el.scrollIntoView({ block: "start" }); el.classList.add("lit"); }
+    try { document.title = (e.title || "Untitled") + (e.creator ? " — " + e.creator : "") + " · luciano's log"; } catch (x) {}
+  }
+
   function heartBtn(e) {
     if (!likes.api) return null;
     var b = h("button", { class: "like", type: "button", "data-like": e.id, "aria-label": "Like " + (e.title || "this entry"), title: "Like",
@@ -1954,6 +2005,36 @@ a.btn { display: inline-block; text-decoration: none; }
       ents.push({ id: e.id, medium: e.medium, title: e.title, creator: e.creator, kind: e.kind, released: e.released,
         genre: e.genre, rating: e.rating, zero: !!e.zero, review: e.review, loggedOn: e.loggedOn, again: e.again, year: e.year, subgenres: (e.subgenres || []).slice(), cover: e.cover || "", createdAt: e.createdAt, updatedAt: e.updatedAt || 0, art: art });
     }
+    pubMsg("Making share pages...");
+    var pagesWanted = {}, base = siteBase();
+    var esc = function (t) { return String(t == null ? "" : t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); };
+    ents.forEach(function (x) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(x.id)) return;
+      var title = (x.title || "Untitled") + (x.creator ? " — " + x.creator : "");
+      var r = Number(x.rating) || 0, starTxt = (r > 0 || x.zero) ? "★★★★★".slice(0, Math.floor(r)) + (r % 1 ? "½" : "") + (r === 0 ? "0 stars" : "") : "";
+      var rev = plainReview(x.review || "").replace(/\s+/g, " ").trim();
+      if (rev.length > 180) rev = rev.slice(0, 177).replace(/\s+\S*$/, "") + "…";
+      var desc = [starTxt, rev || ((x.medium === "film" ? "Watched" : "Heard") + " and logged on luciano's log.")].filter(Boolean).join(" · ");
+      var img = x.art && wanted["art/" + x.art + ".jpg"] ? base + "art/" + x.art + ".jpg" : (x.art && LB_ART[x.art]) ? LB_ART[x.art] : (x.cover || "");
+      var target = "../?r=" + x.id, url = base + "r/" + x.id;
+      var html = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n<title>' + esc(title) + " · luciano's log</title>\n" +
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+        '<meta name="description" content="' + esc(desc) + '">\n' +
+        '<meta property="og:site_name" content="luciano\'s log">\n<meta property="og:type" content="article">\n' +
+        '<meta property="og:title" content="' + esc(title) + '">\n<meta property="og:description" content="' + esc(desc) + '">\n' +
+        '<meta property="og:url" content="' + esc(url) + '">\n' +
+        (img ? '<meta property="og:image" content="' + esc(img) + '">\n<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:image" content="' + esc(img) + '">\n' : '<meta name="twitter:card" content="summary">\n') +
+        '<meta name="twitter:title" content="' + esc(title) + '">\n<meta name="twitter:description" content="' + esc(desc) + '">\n' +
+        '<link rel="canonical" href="' + esc(url) + '">\n<meta http-equiv="refresh" content="0; url=' + esc(target) + '">\n' +
+        '<script>location.replace(' + JSON.stringify(target) + ');<\/script>\n' +
+        '</head><body><p><a href="' + esc(target) + '">' + esc(title) + '</a></p></body></html>\n';
+      var path = "r/" + x.id + ".html";
+      pagesWanted[path] = 1;
+      items.push({ path: path, mode: "100644", type: "blob", content: html });
+    });
+    Object.keys(existing).forEach(function (p) {
+      if (/^r\/[A-Za-z0-9_-]+\.html$/.test(p) && !pagesWanted[p]) items.push({ path: p, mode: "100644", type: "blob", sha: null });
+    });
     pubMsg("Saving entries...");
     var json = JSON.stringify({ app: "watched-and-heard", version: 2, publishedAt: new Date().toISOString(), entries: ents, lists: listsOut, likesApi: likesOut });
     var jb = await gh(cfg, "POST", "/git/blobs", { content: json, encoding: "utf-8" });
@@ -2051,6 +2132,7 @@ a.btn { display: inline-block; text-decoration: none; }
       }
     } catch (err) {}
     setEntries(list);
+    openFromLink();
   }
 
   render();
@@ -2068,6 +2150,7 @@ a.btn { display: inline-block; text-decoration: none; }
     await seedOnce();
     store.start();
     await loadPublished(true);
+    openFromLink();
     try {
       if (localStorage.getItem("lucianos-log-lb-posters-v2") !== "1") { applyLbPosters(false); localStorage.setItem("lucianos-log-lb-posters-v2", "1"); }
       else applyLbPosters(true);
