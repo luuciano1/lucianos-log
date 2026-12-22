@@ -59,9 +59,17 @@ def review_text(desc):
             continue
         t = html.unescape(re.sub(r"<br\s*/?>", "\n", p))
         t = re.sub(r"<[^>]+>", "", t).strip()
-        if t and not re.match(r"^Watched on ", t):
+        if t and not re.match(r"^Watched on ", t) and not SPOILER.match(t):
             out.append(t)
     return "\n\n".join(out)
+
+
+SPOILER = re.compile(r"^\s*this review may contain spoilers\.?\s*$", re.I)
+
+
+def has_spoilers(desc):
+    """Letterboxd marks spoiler reviews with an extra 'This review may contain spoilers.' paragraph."""
+    return bool(re.search(r"<p>\s*(?:<[^>]+>\s*)*This review may contain spoilers", desc or "", flags=re.I))
 
 
 def main():
@@ -142,7 +150,7 @@ def main():
             "id": "lbx" + re.sub(r"\D", "", guid)[:20], "medium": "film",
             "title": title, "creator": t.get("creator", ""), "kind": "Feature",
             "released": t.get("released", ""), "genre": t.get("genre", ""),
-            "rating": float(rating) if rating else 0, "review": review_text(desc),
+            "rating": float(rating) if rating else 0, "review": review_text(desc), "spoilers": has_spoilers(desc),
             "loggedOn": it.findtext("letterboxd:watchedDate", "", NS),
             "again": it.findtext("letterboxd:rewatch", "", NS) == "Yes",
             "year": "", "subgenres": [], "createdAt": now_ms(), "updatedAt": now_ms(), "art": art,

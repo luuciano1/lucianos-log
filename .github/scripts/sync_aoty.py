@@ -19,8 +19,12 @@ MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct no
 
 
 def to_stars(score):
-    """AOTY 0-100 -> 0-5 in half stars (73 -> 3.5, 85 -> 4.5)."""
-    return max(0.0, min(5.0, int(score / 10.0 + 0.5) / 2.0))
+    """AOTY 0-100 -> 0-5 in half stars, rounded down: 0-4 -> 0, 5-19 -> 0.5, 20-29 -> 1 ... 90-99 -> 4.5, 100 -> 5."""
+    if score < 5:
+        return 0.0
+    if score < 10:
+        return 0.5
+    return max(0.0, min(5.0, int(score // 10) / 2.0))
 
 
 def rated_on(text, today):
@@ -143,8 +147,16 @@ def main():
     print(f"Found {len(rows)} ratings on the first page")
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-5))).date()
     learned = learned_parents(entries)
+    def key(title, artist):
+        n = lambda t: re.sub(r"[^a-z0-9]+", "", html.unescape(t or "").lower().replace("&", "and"))
+        return n(title) + "|" + n(artist)
+    on_site = {key(e.get("title"), e.get("creator")) for e in entries if e.get("medium") == "music"}
     added = 0
     for x in reversed([x for x in rows if x["aid"] not in seen]):  # oldest first
+        if key(x["title"], x["artist"]) in on_site:
+            print(f"= {x['artist']} - {x['title']} is already on the site; skipping")
+            seen.add(x["aid"])
+            continue
         print(f"+ {x['artist']} - {x['title']} ({x['score']:g})")
         info = {}
         try:
@@ -165,11 +177,12 @@ def main():
             "creator": info.get("artist") or x["artist"],
             "kind": KIND.get(fmt[0] if fmt else "", "Album"),
             "released": rel, "genre": main_genre(subs, learned),
-            "rating": to_stars(x["score"]), "review": "",
+            "rating": to_stars(x["score"]), "zero": to_stars(x["score"]) == 0, "review": "",
             "loggedOn": rated_on(x["when"], today), "again": False,
             "year": rel[:4] if re.match(r"\d{4}", rel) else "",
             "subgenres": subs, "createdAt": now_ms(), "updatedAt": now_ms(), "art": art,
         })
+        on_site.add(key(entries[0]["title"], entries[0]["creator"]))
         seen.add(x["aid"])
         added += 1
 

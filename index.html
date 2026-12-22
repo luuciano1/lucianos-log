@@ -363,6 +363,7 @@ a.btn { display: inline-block; text-decoration: none; }
       <button type="button" class="btn ghost small" id="exportBtn">Export backup</button>
       <button type="button" class="btn ghost small" id="importBtn">Import backup</button>
       <button type="button" class="btn ghost small" id="pullBtn">Load published entries</button>
+      <button type="button" class="btn ghost small" id="aotyBtn">Add from AOTY</button>
       <button type="button" class="btn ghost small" id="lbBtn">Import from Letterboxd</button>
       <button type="button" class="btn ghost small" id="mbBtn">Fill in album genres</button>
       <button type="button" class="btn ghost small" id="lbPosterBtn">Use my Letterboxd posters</button>
@@ -372,6 +373,10 @@ a.btn { display: inline-block; text-decoration: none; }
     <input type="file" id="importFile" accept="application/json,.json" hidden>
     <input type="file" id="lbFile" accept=".csv,text/csv" multiple hidden>
     <p class="hint" id="backupStatus" role="status"></p>
+    <div class="f" id="aotyPasteBox" hidden>
+      <label for="aotyPaste">Paste what the AOTY bookmark copied</label>
+      <textarea class="in" id="aotyPaste" rows="3" placeholder="Paste here"></textarea>
+    </div>
     <div class="art-actions">
       <button type="button" class="btn ghost small" id="histBtn">Restore covers from an older publish</button>
     </div>
@@ -2038,7 +2043,9 @@ a.btn { display: inline-block; text-decoration: none; }
       if (rev.length > 180) rev = rev.slice(0, 177).replace(/\s+\S*$/, "") + "…";
       if (x.spoilers && rev) rev = "This review may contain spoilers.";
       var desc = [starTxt, rev || ((x.medium === "film" ? "Watched" : "Heard") + " and logged on luciano's log.")].filter(Boolean).join(" · ");
-      var img = x.art && wanted["art/" + x.art + ".jpg"] ? base + "art/" + x.art + ".jpg" : (x.art && LB_ART[x.art]) ? LB_ART[x.art] : (x.cover || base + "og.png");
+      var img = x.art && wanted["art/" + x.art + ".jpg"] ? base + "art/" + x.art + ".jpg"
+        : existing["art/share-" + x.id + ".jpg"] ? base + "art/share-" + x.id + ".jpg"
+        : (x.art && LB_ART[x.art]) ? LB_ART[x.art] : (x.cover || base + "og.png");
       var target = "../?r=" + x.id, url = base + "r/" + x.id;
       var html = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n<title>' + esc(title) + " · luciano's log</title>\n" +
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
@@ -2126,6 +2133,50 @@ a.btn { display: inline-block; text-decoration: none; }
   /* ---------- boot ---------- */
   $("#exportBtn").addEventListener("click", exportBackup);
   $("#importBtn").addEventListener("click", function () { $("#importFile").click(); });
+  /* ---------- AOTY: ratings copied by the bookmark on albumoftheyear.org ---------- */
+  function aotyStars(score) { return score < 5 ? 0 : score < 10 ? 0.5 : Math.min(5, Math.floor(score / 10) / 2); }
+  function sameKey(t, a) { var n = function (x) { return String(x || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, ""); }; return n(t) + "|" + n(a); }
+  var AOTY_KIND = { lp: "Album", ep: "EP", single: "Single", mixtape: "Mixtape", compilation: "Album", live: "Album", soundtrack: "Album" };
+  async function addFromAoty(text) {
+    var data;
+    try { data = JSON.parse(text); } catch (e) { data = null; }
+    if (!data || data.app !== "lucianos-log-aoty" || !Array.isArray(data.ratings)) {
+      backupStatus("That isn't what the AOTY bookmark copies. Tap the bookmark on albumoftheyear.org first."); return;
+    }
+    var have = {}, keys = {}, del = deletedSet();
+    state.entries.forEach(function (e) { have[e.id] = 1; if (e.medium === "music") keys[sameKey(e.title, e.creator)] = 1; });
+    var list = [], skipped = 0, t0 = Date.now();
+    for (var i = 0; i < data.ratings.length; i++) {
+      var r = data.ratings[i];
+      if (!r || !/^\d{1,12}$/.test(String(r.aid)) || typeof r.score !== "number") continue;
+      var id = "aoty" + r.aid, k = sameKey(r.title, r.artist);
+      if (have[id] || keys[k] || del.indexOf(id) >= 0) { skipped++; continue; }
+      var stars = aotyStars(r.score);
+      var e = { id: id, medium: "music", title: String(r.title || "Untitled").slice(0, 300), creator: String(r.artist || "").slice(0, 300),
+        kind: AOTY_KIND[String(r.fmt || "").split(" ")[0]] || "Album", released: "", genre: "", subgenres: [],
+        rating: stars, zero: stars === 0, spoilers: false, review: "",
+        loggedOn: /^\d{4}-\d{2}-\d{2}$/.test(r.rated) ? r.rated : today(), again: false, year: "",
+        cover: /^https:\/\/[^\s"<>]+$/.test(r.cover || "") ? r.cover : "", createdAt: t0 + i, art: "" };
+      if (e.cover) {
+        backupStatus("Saving cover for " + e.title + "...");
+        try { var cr = await fetch(e.cover); if (!cr.ok) throw 0; e.art = (await localAssets.upload(await toJpeg(await cr.blob()))).id; } catch (x) { /* shown from AOTY's link instead */ }
+      }
+      list.push(e); keys[k] = 1;
+    }
+    $("#aotyPasteBox").hidden = true; $("#aotyPaste").value = "";
+    if (!list.length) { backupStatus("You're up to date: all " + skipped + " of your latest AOTY ratings are already here."); return; }
+    store.upsertMany(list);
+    backupStatus("Added " + list.length + (list.length === 1 ? " album" : " albums") + " from AOTY: " + list.map(function (x) { return x.title; }).slice(0, 8).join(", ") + (list.length > 8 ? " and " + (list.length - 8) + " more" : "") + ". Tap Fill in album genres for their genres, then Publish.");
+  }
+  $("#aotyBtn").addEventListener("click", async function () {
+    var text = "";
+    try { text = await navigator.clipboard.readText(); } catch (e) {}
+    if (text && text.indexOf("lucianos-log-aoty") >= 0) { addFromAoty(text); return; }
+    $("#aotyPasteBox").hidden = false; $("#aotyPaste").focus();
+    backupStatus("Paste what the AOTY bookmark copied into the box.");
+  });
+  $("#aotyPaste").addEventListener("input", function () { var t = this.value.trim(); if (t.charAt(t.length - 1) === "}") addFromAoty(t); });
+
   $("#lbBtn").addEventListener("click", function () { $("#lbFile").click(); });
   $("#lbFile").addEventListener("change", function (ev) { var fs = Array.prototype.slice.call(ev.target.files || []); ev.target.value = ""; if (fs.length) importLetterboxd(fs); });
   $("#importFile").addEventListener("change", function (ev) { var f = ev.target.files && ev.target.files[0]; ev.target.value = ""; if (f) importBackup(f); });

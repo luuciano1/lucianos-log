@@ -30,6 +30,9 @@ jobs:
           AOTY_USER: iuciano
         run: python .github/scripts/sync_aoty.py
 
+      - name: Make share previews
+        run: python .github/scripts/share_pages.py
+
       - name: Commit changes
         id: commit
         run: |

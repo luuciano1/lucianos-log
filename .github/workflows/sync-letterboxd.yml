@@ -31,6 +31,9 @@ jobs:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: python .github/scripts/sync_letterboxd.py
 
+      - name: Make share previews
+        run: python .github/scripts/share_pages.py
+
       - name: Commit changes
         id: commit
         run: |
