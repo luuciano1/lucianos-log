@@ -2136,6 +2136,40 @@ a.btn { display: inline-block; text-decoration: none; }
   /* ---------- AOTY: ratings copied by the bookmark on albumoftheyear.org ---------- */
   function aotyStars(score) { return score < 5 ? 0 : score < 10 ? 0.5 : Math.min(5, Math.floor(score / 10) / 2); }
   function sameKey(t, a) { var n = function (x) { return String(x || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, ""); }; return n(t) + "|" + n(a); }
+  function nrm(x) { return String(x || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, ""); }
+  function lev(a, b) { var d = []; for (var j = 0; j <= b.length; j++) d[j] = j;
+    for (var i = 1; i <= a.length; i++) { var p = d[0]; d[0] = i; for (var k = 1; k <= b.length; k++) { var t = d[k]; d[k] = Math.min(d[k] + 1, d[k - 1] + 1, p + (a[i - 1] === b[k - 1] ? 0 : 1)); p = t; } }
+    return d[b.length]; }
+  /* the same album you logged yourself, even with a typo or "u" for "you" */
+  function findSame(r, music) {
+    var t = nrm(r.title), a = nrm(r.artist);
+    for (var i = 0; i < music.length; i++) {
+      var m = music[i], mt = nrm(m.title), ma = nrm(m.creator);
+      if (!t || !mt) continue;
+      var close = mt === t || (Math.min(t.length, mt.length) >= 4 && lev(t, mt) <= Math.max(2, Math.floor(Math.min(t.length, mt.length) * 0.25)));
+      if (!close) continue;
+      if (ma === a || (a && ma && (ma.indexOf(a) >= 0 || a.indexOf(ma) >= 0)) || mt === t || (r.rated && m.loggedOn === r.rated)) return m;
+    }
+    return null;
+  }
+  var AOTY_GENRE_KEYS = [["hip hop", "Hip-hop"], ["rap", "Hip-hop"], ["trap", "Hip-hop"], ["drill", "Hip-hop"], ["r&b", "R&B"], ["soul", "R&B"],
+    ["house", "Dance"], ["techno", "Dance"], ["dance", "Dance"], ["hardstyle", "Dance"], ["electro", "Electronic"], ["ambient", "Ambient"], ["jazz", "Jazz"],
+    ["folk", "Folk"], ["country", "Country"], ["metal", "Metal"], ["punk", "Punk"], ["rock", "Rock"], ["pop", "Pop"], ["singer", "Singer-Songwriter"],
+    ["gospel", "Gospel"], ["classical", "Classical"], ["psych", "Psychedelia"], ["shoegaze", "Rock"], ["indie", "Indie"]];
+  /* pick the main genre the way your existing albums do, from AOTY's genre list */
+  function mainGenre(subs) {
+    var votes = {};
+    state.entries.forEach(function (e) {
+      if (e.medium !== "music" || !e.genre) return;
+      (e.subgenres || []).forEach(function (sg, i) { var k = sg.toLowerCase(); votes[k] = votes[k] || {}; votes[k][e.genre] = (votes[k][e.genre] || 0) + (i === 0 ? 3 : 1); });
+    });
+    for (var i = 0; i < subs.length; i++) {
+      var v = votes[subs[i].toLowerCase()];
+      if (v) return Object.keys(v).sort(function (x, y) { return v[y] - v[x]; })[0];
+    }
+    for (var j = 0; j < subs.length; j++) for (var k = 0; k < AOTY_GENRE_KEYS.length; k++) if (subs[j].toLowerCase().indexOf(AOTY_GENRE_KEYS[k][0]) >= 0) return AOTY_GENRE_KEYS[k][1];
+    return "";
+  }
   var AOTY_KIND = { lp: "Album", ep: "EP", single: "Single", mixtape: "Mixtape", compilation: "Album", live: "Album", soundtrack: "Album" };
   async function addFromAoty(text) {
     var data;
@@ -2143,31 +2177,45 @@ a.btn { display: inline-block; text-decoration: none; }
     if (!data || data.app !== "lucianos-log-aoty" || !Array.isArray(data.ratings)) {
       backupStatus("That isn't what the AOTY bookmark copies. Tap the bookmark on albumoftheyear.org first."); return;
     }
-    var have = {}, keys = {}, del = deletedSet();
-    state.entries.forEach(function (e) { have[e.id] = 1; if (e.medium === "music") keys[sameKey(e.title, e.creator)] = 1; });
-    var list = [], skipped = 0, t0 = Date.now();
+    var byId = {}, del = deletedSet(), music = state.entries.filter(function (e) { return e.medium === "music"; });
+    state.entries.forEach(function (e) { byId[e.id] = e; });
+    var list = [], filled = [], skipped = 0, t0 = Date.now();
     for (var i = 0; i < data.ratings.length; i++) {
       var r = data.ratings[i];
       if (!r || !/^\d{1,12}$/.test(String(r.aid)) || typeof r.score !== "number") continue;
-      var id = "aoty" + r.aid, k = sameKey(r.title, r.artist);
-      if (have[id] || keys[k] || del.indexOf(id) >= 0) { skipped++; continue; }
+      var id = "aoty" + r.aid, subs = Array.isArray(r.genres) ? r.genres.map(String).filter(Boolean).slice(0, 12) : [];
+      var rev = typeof r.review === "string" ? r.review.slice(0, 20000) : "";
+      var rel = /^\d{4}-\d{2}-\d{2}$/.test(r.released || "") ? r.released : "";
+      if (del.indexOf(id) >= 0) { skipped++; continue; }
+      var old = byId[id] || findSame(r, music);
+      if (old) {
+        /* already on the site: only fill in what's blank there */
+        var rec = recOf(old), ch = false;
+        if (!rec.review && rev) { rec.review = rev; ch = true; }
+        if (!rec.genre && subs.length) { rec.genre = mainGenre(subs); ch = !!rec.genre || ch; }
+        if ((!rec.subgenres || !rec.subgenres.length) && subs.length) { rec.subgenres = subs.slice(); ch = true; }
+        if (!rec.released && rel) { rec.released = rel; ch = true; }
+        if (ch) filled.push(rec); else skipped++;
+        continue;
+      }
       var stars = aotyStars(r.score);
       var e = { id: id, medium: "music", title: String(r.title || "Untitled").slice(0, 300), creator: String(r.artist || "").slice(0, 300),
-        kind: AOTY_KIND[String(r.fmt || "").split(" ")[0]] || "Album", released: "", genre: "", subgenres: [],
-        rating: stars, zero: stars === 0, spoilers: false, review: "",
+        kind: AOTY_KIND[String(r.fmt || "").split(" ")[0]] || "Album", released: rel, genre: mainGenre(subs), subgenres: subs,
+        rating: stars, zero: stars === 0, spoilers: false, review: rev,
         loggedOn: /^\d{4}-\d{2}-\d{2}$/.test(r.rated) ? r.rated : today(), again: false, year: "",
         cover: /^https:\/\/[^\s"<>]+$/.test(r.cover || "") ? r.cover : "", createdAt: t0 + i, art: "" };
       if (e.cover) {
         backupStatus("Saving cover for " + e.title + "...");
         try { var cr = await fetch(e.cover, { referrerPolicy: "no-referrer" }); if (!cr.ok) throw 0; e.art = (await localAssets.upload(await toJpeg(await cr.blob()))).id; } catch (x) { /* shown from AOTY's link instead */ }
       }
-      list.push(e); keys[k] = 1;
+      list.push(e); music.push(e);
     }
+    if (filled.length) store.upsertMany(filled);
     $("#aotyPasteBox").hidden = true; $("#aotyPaste").value = "";
-    if (!list.length) { backupStatus("You're up to date: all " + skipped + " of your latest AOTY ratings are already here."); return; }
+    if (!list.length) { backupStatus(filled.length ? "Filled in genres, dates or reviews on " + filled.length + (filled.length === 1 ? " album" : " albums") + " you already had. Tap Publish." : "You're up to date: all " + skipped + " of your latest AOTY ratings are already here."); return; }
     store.upsertMany(list);
     try { await fixAotyCovers(); } catch (x) {}
-    backupStatus("Added " + list.length + (list.length === 1 ? " album" : " albums") + " from AOTY: " + list.map(function (x) { return x.title; }).slice(0, 8).join(", ") + (list.length > 8 ? " and " + (list.length - 8) + " more" : "") + ". Tap Fill in album genres for their genres, then Publish.");
+    backupStatus("Added " + list.length + (list.length === 1 ? " album" : " albums") + " from AOTY: " + list.map(function (x) { return x.title; }).slice(0, 8).join(", ") + (list.length > 8 ? " and " + (list.length - 8) + " more" : "") + (filled.length ? ", and filled in details on " + filled.length + " you already had" : "") + ". Tap Publish.");
   }
   /* AOTY's image server refuses requests that say they came from another site, so covers are fetched without that */
   async function fixAotyCovers() {
