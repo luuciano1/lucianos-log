@@ -683,7 +683,7 @@ a.btn { display: inline-block; text-decoration: none; }
       h("span", { class: "ini", text: initials(e.title) }),
       h("span", { class: "tag", text: KIND_TAG[e.kind] || (e.medium === "film" ? "FILM" : "LP") }));
     if (src) {
-      t.append(h("img", { loading: "lazy", decoding: "async", alt: "", src: src,
+      t.append(h("img", { loading: "lazy", decoding: "async", referrerpolicy: "no-referrer", alt: "", src: src,
         onload: function (ev) { ev.target.classList.add("shown"); },
         onerror: function (ev) {
           if (lbSrc && ev.target.getAttribute("src") !== lbSrc) { ev.target.setAttribute("src", lbSrc); return; }
@@ -894,7 +894,7 @@ a.btn { display: inline-block; text-decoration: none; }
         if (!e.art && e.cover && assets) {
           backupStatus("Saving cover " + (i + 1) + " of " + data.entries.length + "...");
           try {
-            var cr = await fetch(e.cover);
+            var cr = await fetch(e.cover, { referrerPolicy: "no-referrer" });
             if (!cr.ok) throw new Error("img");
             e.art = (await localAssets.upload(await toJpeg(await cr.blob()))).id;
           } catch (err) { /* the site couldn't download it; it will show straight from the link instead */ }
@@ -2159,14 +2159,31 @@ a.btn { display: inline-block; text-decoration: none; }
         cover: /^https:\/\/[^\s"<>]+$/.test(r.cover || "") ? r.cover : "", createdAt: t0 + i, art: "" };
       if (e.cover) {
         backupStatus("Saving cover for " + e.title + "...");
-        try { var cr = await fetch(e.cover); if (!cr.ok) throw 0; e.art = (await localAssets.upload(await toJpeg(await cr.blob()))).id; } catch (x) { /* shown from AOTY's link instead */ }
+        try { var cr = await fetch(e.cover, { referrerPolicy: "no-referrer" }); if (!cr.ok) throw 0; e.art = (await localAssets.upload(await toJpeg(await cr.blob()))).id; } catch (x) { /* shown from AOTY's link instead */ }
       }
       list.push(e); keys[k] = 1;
     }
     $("#aotyPasteBox").hidden = true; $("#aotyPaste").value = "";
     if (!list.length) { backupStatus("You're up to date: all " + skipped + " of your latest AOTY ratings are already here."); return; }
     store.upsertMany(list);
+    try { await fixAotyCovers(); } catch (x) {}
     backupStatus("Added " + list.length + (list.length === 1 ? " album" : " albums") + " from AOTY: " + list.map(function (x) { return x.title; }).slice(0, 8).join(", ") + (list.length > 8 ? " and " + (list.length - 8) + " more" : "") + ". Tap Fill in album genres for their genres, then Publish.");
+  }
+  /* AOTY's image server refuses requests that say they came from another site, so covers are fetched without that */
+  async function fixAotyCovers() {
+    var todo = state.entries.filter(function (e) { return e.cover && (!e.art || !artSrc(e.art)) && /albumoftheyear\.org\//.test(e.cover); });
+    if (!todo.length) return 0;
+    var recs = [];
+    for (var i = 0; i < todo.length; i++) {
+      var e = todo[i];
+      try {
+        var r = await fetch(e.cover, { referrerPolicy: "no-referrer" }); if (!r.ok) continue;
+        var id = (await localAssets.upload(await toJpeg(await r.blob()))).id;
+        recs.push(Object.assign(recOf(e, id), { cover: e.cover }));
+      } catch (x) {}
+    }
+    if (recs.length) store.upsertMany(recs);
+    return recs.length;
   }
   $("#aotyBtn").addEventListener("click", async function () {
     var text = "";
@@ -2224,6 +2241,7 @@ a.btn { display: inline-block; text-decoration: none; }
     await seedOnce();
     store.start();
     await loadPublished(true);
+    fixAotyCovers().then(function (n) { if (n) backupStatus("Saved " + n + " AOTY covers. Tap Publish so visitors see them."); }).catch(function () {});
     openFromLink();
     try {
       if (localStorage.getItem("lucianos-log-lb-posters-v2") !== "1") { applyLbPosters(false); localStorage.setItem("lucianos-log-lb-posters-v2", "1"); }
