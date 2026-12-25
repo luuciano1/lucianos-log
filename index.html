@@ -242,6 +242,7 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--ink); outlin
 .yr-h { margin: 0 0 28px; padding-bottom: 14px; border-bottom: 1px solid var(--ink); font: 800 clamp(48px, 9vw, 128px)/.85 var(--sans); letter-spacing: -.06em; }
 .yr-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 56px; }
 @media (min-width: 900px) { .yr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 64px; } }
+@media (min-width: 1300px) { .yr-grid:has(> .lcard:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; } }
 .lcard-h { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 0 0 18px; }
 .lcard-h h3 { margin: 0; font: 700 clamp(20px, 2.4vw, 28px)/1.05 var(--sans); letter-spacing: -.03em; text-transform: lowercase; }
 .rk { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -503,7 +504,7 @@ a.btn { display: inline-block; text-decoration: none; }
       </div>
       <div class="f">
         <label for="l-kind">List</label>
-        <select class="in" id="l-kind"><option value="film">Top films</option><option value="music">Top albums</option></select>
+        <select class="in" id="l-kind"><option value="film">Top films</option><option value="music">Top albums</option><option value="songs">Top songs</option></select>
       </div>
     </div>
     <div class="f">
@@ -1517,7 +1518,7 @@ a.btn { display: inline-block; text-decoration: none; }
     var year = String(raw.year || "").trim();
     if (!/^\d{4}$/.test(year)) return null;
     return {
-      id: raw.id, year: year, kind: raw.kind === "music" ? "music" : "film",
+      id: raw.id, year: year, kind: raw.kind === "music" || raw.kind === "songs" ? raw.kind : "film",
       items: Array.isArray(raw.items) ? raw.items.filter(function (x) { return typeof x === "string"; }).slice(0, 10) : [],
       updatedAt: Number(raw.updatedAt) || 0
     };
@@ -1535,7 +1536,7 @@ a.btn { display: inline-block; text-decoration: none; }
     return { lists: out, changed: changed };
   }
   function listName(l, n) {
-    return "top " + (n || l.items.length || 10) + (l.kind === "music" ? " albums" : " films");
+    return "top " + (n || l.items.length || 10) + (l.kind === "music" ? " albums" : l.kind === "songs" ? " songs" : " films");
   }
   function jumpTo(e) {
     state.medium = e.medium; state.genre = ""; state.sub = ""; state.q = ""; $("#q").value = "";
@@ -1579,7 +1580,8 @@ a.btn { display: inline-block; text-decoration: none; }
         state.canWrite ? h("button", { class: "btn accent", type: "button", onclick: function () { openListEditor(null); } }, "Make a list") : null));
     }
     ys.forEach(function (y) {
-      var ls = years[y].sort(function (a, b) { return (a.kind === "film" ? 0 : 1) - (b.kind === "film" ? 0 : 1); });
+      var ORDER = { film: 0, music: 1, songs: 2 };
+      var ls = years[y].sort(function (a, b) { return ORDER[a.kind] - ORDER[b.kind]; });
       nodes.push(h("section", { class: "yr", "aria-label": y },
         h("h2", { class: "yr-h", text: y }),
         h("div", { class: "yr-grid" }, ls.map(function (l) { return listCard(l, byId); }))));
@@ -1592,7 +1594,8 @@ a.btn { display: inline-block; text-decoration: none; }
   function lEntry(id) { for (var i = 0; i < state.entries.length; i++) if (state.entries[i].id === id) return state.entries[i]; return null; }
   function lDraw() {
     var ol = $("#l-items"), kind = $("#l-kind").value;
-    lItems = lItems.filter(function (id) { var e = lEntry(id); return e && e.medium === kind; });
+    var med = kind === "songs" ? "music" : kind;
+    lItems = lItems.filter(function (id) { var e = lEntry(id); return e && e.medium === med; });
     ol.replaceChildren.apply(ol, lItems.map(function (id, i) {
       var e = lEntry(id);
       return h("li", null,
@@ -1609,7 +1612,10 @@ a.btn { display: inline-block; text-decoration: none; }
   function lFind() {
     var box = $("#l-found"), q = $("#l-q").value.trim().toLowerCase(), kind = $("#l-kind").value, y = $("#l-year").value.trim();
     if (lItems.length >= 10) { box.replaceChildren(); return; }
-    var pool = state.entries.filter(function (e) { return e.medium === kind && lItems.indexOf(e.id) < 0; });
+    var med = kind === "songs" ? "music" : kind;
+    var pool = state.entries.filter(function (e) { return e.medium === med && lItems.indexOf(e.id) < 0; });
+    /* songs: suggest singles (search still finds anything) */
+    if (kind === "songs" && !q) pool = pool.filter(function (e) { return e.kind === "Single"; });
     if (q) pool = pool.filter(function (e) { return (e.title + " " + e.creator).toLowerCase().indexOf(q) >= 0; });
     else pool = pool.filter(function (e) { return (e.loggedOn || "").slice(0, 4) === y || (e.released || "").slice(0, 4) === y; });
     pool.sort(function (a, b) { return (b.rating - a.rating) || a.title.localeCompare(b.title); });
@@ -1617,7 +1623,7 @@ a.btn { display: inline-block; text-decoration: none; }
       return h("button", { type: "button", onclick: function () { if (lItems.length < 10) { lItems.push(e.id); $("#l-q").value = ""; lDraw(); } } },
         e.title, " ", h("small", { text: [e.creator, isRated(e) ? e.rating.toFixed(1) + "★" : ""].filter(Boolean).join(" · ") }));
     });
-    if (!res.length) res = [h("p", { class: "hint", text: q ? "Nothing in your log matches that." : "Your highest rated " + (kind === "music" ? "albums" : "films") + " from " + (y || "that year") + " show up here. Search to find anything else." })];
+    if (!res.length) res = [h("p", { class: "hint", text: q ? "Nothing in your log matches that." : "Your highest rated " + (kind === "music" ? "albums" : kind === "songs" ? "songs" : "films") + " from " + (y || "that year") + " show up here. Search to find anything else." })];
     else if (!q) res.unshift(h("p", { class: "hint", text: "Highest rated from " + y + ". Tap to add, or search for anything else." }));
     box.replaceChildren.apply(box, res);
   }
@@ -1644,7 +1650,7 @@ a.btn { display: inline-block; text-decoration: none; }
     if (!/^\d{4}$/.test(y)) { $("#l-err").textContent = "Enter a year, like 2026."; return; }
     if (!lItems.length) { $("#l-err").textContent = "Add at least one pick."; return; }
     var dupe = state.lists.filter(function (x) { return x.year === y && x.kind === kind && (!lEdit || x.id !== lEdit.id); })[0];
-    if (dupe) { $("#l-err").textContent = "You already have a " + (kind === "music" ? "top albums" : "top films") + " list for " + y + ". Edit that one instead."; return; }
+    if (dupe) { $("#l-err").textContent = "You already have a " + (kind === "music" ? "top albums" : kind === "songs" ? "top songs" : "top films") + " list for " + y + ". Edit that one instead."; return; }
     var rec = { id: lEdit ? lEdit.id : "list-" + randHex().slice(0, 12), year: y, kind: kind, items: lItems.slice(0, 10), updatedAt: Date.now() };
     var i = state.lists.findIndex(function (x) { return x.id === rec.id; });
     if (i >= 0) state.lists[i] = rec; else state.lists.push(rec);
