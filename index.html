@@ -246,6 +246,16 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--ink); outlin
 .lcard-h { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 0 0 18px; }
 .found .trk { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 4px 0 8px; }
 .found .alb small::after { content: " · pick a song ›"; }
+.seg { display: flex; gap: 0; margin: 2px 0 10px; }
+.seg button { flex: 1; padding: 8px 10px; border: 1px solid var(--ink); background: none; color: inherit; cursor: pointer; font: 500 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; }
+.seg button + button { border-left: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg, #fff); }
+.pick-list.hm .n { font-size: 14px; color: var(--ink-soft); }
+.hm-h { margin: 22px 0 6px; font: 500 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-soft); }
+.hm-l { list-style: none; margin: 0; padding: 0; }
+.hm-l > li > button { display: block; width: 100%; padding: 8px 0; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; text-align: left; cursor: pointer; font: 600 14px/1.3 var(--sans); }
+.hm-l > li > button:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.hm-l small { font-weight: 400; color: var(--ink-soft); }
 .rk-from { display: block; font: 400 12px/1.3 var(--sans); color: var(--ink-soft); margin-top: 2px; }
 .lcard-h h3 { margin: 0; font: 700 clamp(20px, 2.4vw, 28px)/1.05 var(--sans); letter-spacing: -.03em; text-transform: lowercase; }
 .rk { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -272,6 +282,7 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--ink); outlin
 .mv { display: flex; gap: 4px; }
 .mv button { width: 32px; height: 32px; padding: 0; border: 1px solid var(--rule); background: none; color: inherit; cursor: pointer; font: 600 14px/1 var(--sans); }
 .mv button:hover { border-color: var(--ink); }
+.mv button.swap { width: auto; padding: 0 7px; font-size: 10px; letter-spacing: .06em; }
 .mv button:disabled { opacity: .3; cursor: default; }
 .found { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
 .found button { display: block; width: 100%; padding: 8px 0; border: 0; border-bottom: 1px solid var(--rule); background: none; color: inherit; text-align: left; cursor: pointer; font: 400 14px/1.3 var(--sans); }
@@ -516,7 +527,13 @@ a.btn { display: inline-block; text-decoration: none; }
       <p class="hint" id="l-count"></p>
     </div>
     <div class="f">
+      <label>Honorable mentions</label>
+      <ol class="pick-list hm" id="l-hm"></ol>
+      <p class="hint" id="l-hmcount"></p>
+    </div>
+    <div class="f">
       <label for="l-q">Add from your log</label>
+      <div class="seg" id="l-to" role="group" aria-label="Add to"><button type="button" data-to="top">To the top 10</button><button type="button" data-to="hm">To honorable mentions</button></div>
       <input class="in" id="l-q" type="search" autocomplete="off" placeholder="Search your log">
       <div class="found" id="l-found"></div>
     </div>
@@ -1523,6 +1540,7 @@ a.btn { display: inline-block; text-decoration: none; }
     return {
       id: raw.id, year: year, kind: raw.kind === "music" || raw.kind === "songs" ? raw.kind : "film",
       items: Array.isArray(raw.items) ? raw.items.filter(function (x) { return typeof x === "string"; }).slice(0, 10) : [],
+      hm: Array.isArray(raw.hm) ? raw.hm.filter(function (x) { return typeof x === "string"; }).slice(0, 50) : [],
       updatedAt: Number(raw.updatedAt) || 0
     };
   }
@@ -1549,6 +1567,7 @@ a.btn { display: inline-block; text-decoration: none; }
   }
   function listCard(l, byId) {
     var picks = l.items.map(function (id) { return lPick(id, byId); }).filter(Boolean);
+    var hms = (l.hm || []).map(function (id) { return lPick(id, byId); }).filter(Boolean);
     return h("article", { class: "lcard" },
       h("div", { class: "lcard-h" },
         h("h3", { text: listName(l, picks.length) }),
@@ -1563,7 +1582,12 @@ a.btn { display: inline-block; text-decoration: none; }
             e.creator ? h("span", { class: "rk-by", text: e.creator }) : null,
             p.from ? h("span", { class: "rk-from", text: "from " + p.from }) :
             isRated(e) ? h("span", { class: "rating" }, stars(e.rating, 12, e.zero), h("span", { class: "num", text: e.rating.toFixed(1) })) : null)));
-      })) : h("p", { class: "hint", text: "Nothing on this list yet." }));
+      })) : h("p", { class: "hint", text: "Nothing on this list yet." }),
+      hms.length ? h("h4", { class: "hm-h", text: "honorable mentions" }) : null,
+      hms.length ? h("ul", { class: "hm-l" }, hms.map(function (p) {
+        return h("li", null, h("button", { type: "button", title: "Open " + p.e.title, onclick: function () { jumpTo(p.e); } },
+          h("b", { text: p.title }), " ", h("small", { text: [p.e.creator, p.from ? "from " + p.from : ""].filter(Boolean).join(" · ") })));
+      })) : null);
   }
   function renderLists() {
     var box = $("#lists"), on = state.medium === "lists";
@@ -1595,7 +1619,10 @@ a.btn { display: inline-block; text-decoration: none; }
   }
 
   /* list editor */
-  var listDlg = null, lEdit = null, lItems = [], lConfirmDel = false;
+  var listDlg = null, lEdit = null, lItems = [], lHm = [], lTo = "top", lConfirmDel = false;
+  var HM_MAX = 20;
+  function lHas(id) { return lItems.indexOf(id) >= 0 || lHm.indexOf(id) >= 0; }
+  function lFull() { return lTo === "hm" ? lHm.length >= HM_MAX : lItems.length >= 10; }
   /* a list item is an entry id, or "<albumId>::<song title>" for a song off an album */
   function lPick(id, byId) {
     var k = id.indexOf("::");
@@ -1617,31 +1644,41 @@ a.btn { display: inline-block; text-decoration: none; }
     (rs[0] && rs[0].media || []).forEach(function (m) { (m.tracks || []).forEach(function (t) { var n = (t.title || "").trim(); if (n && !seen[n.toLowerCase()]) { seen[n.toLowerCase()] = 1; out.push(n); } }); });
     return (trackCache[e.id] = out);
   }
-  function lAdd(id) { if (lItems.length < 10 && lItems.indexOf(id) < 0) { lItems.push(id); $("#l-q").value = ""; lOpenAlbum = null; lDraw(); } }
+  function lAdd(id) { if (lFull() || lHas(id)) return; (lTo === "hm" ? lHm : lItems).push(id); $("#l-q").value = ""; lOpenAlbum = null; lDraw(); }
   function lEntry(id) { for (var i = 0; i < state.entries.length; i++) if (state.entries[i].id === id) return state.entries[i]; return null; }
-  function lDraw() {
-    var ol = $("#l-items"), kind = $("#l-kind").value;
-    var med = kind === "songs" ? "music" : kind;
-    lItems = lItems.filter(function (id) { var p = lPick(id); return p && p.e.medium === med && (kind === "songs" || id.indexOf("::") < 0); });
-    ol.replaceChildren.apply(ol, lItems.map(function (id, i) {
+  function lRows(ol, arr, ranked) {
+    ol.replaceChildren.apply(ol, arr.map(function (id, i) {
       var p = lPick(id), e = p.e;
+      function mv(d) { arr.splice(i + d, 0, arr.splice(i, 1)[0]); lDraw(); }
       return h("li", null,
-        h("span", { class: "n", text: String(i + 1) }),
+        h("span", { class: "n", text: ranked ? String(i + 1) : "·" }),
         h("span", { class: "nm" }, p.title, h("small", { text: [e.creator, p.from ? "from " + p.from : ""].filter(Boolean).join(" · ") })),
         h("span", { class: "mv" },
-          h("button", { type: "button", "aria-label": "Move up", disabled: i === 0, onclick: function () { lItems.splice(i - 1, 0, lItems.splice(i, 1)[0]); lDraw(); } }, "↑"),
-          h("button", { type: "button", "aria-label": "Move down", disabled: i === lItems.length - 1, onclick: function () { lItems.splice(i + 1, 0, lItems.splice(i, 1)[0]); lDraw(); } }, "↓"),
-          h("button", { type: "button", "aria-label": "Remove", onclick: function () { lItems.splice(i, 1); lDraw(); } }, "✕")));
+          h("button", { type: "button", "aria-label": "Move up", disabled: i === 0, onclick: function () { mv(-1); } }, "↑"),
+          h("button", { type: "button", "aria-label": "Move down", disabled: i === arr.length - 1, onclick: function () { mv(1); } }, "↓"),
+          h("button", { type: "button", "aria-label": ranked ? "Move to honorable mentions" : "Move to the top 10", title: ranked ? "Move to honorable mentions" : "Move to the top 10", class: "swap", disabled: ranked ? lHm.length >= HM_MAX : lItems.length >= 10,
+            onclick: function () { var x = arr.splice(i, 1)[0]; (ranked ? lHm : lItems).push(x); lDraw(); } }, ranked ? "HM" : "10"),
+          h("button", { type: "button", "aria-label": "Remove", onclick: function () { arr.splice(i, 1); lDraw(); } }, "✕")));
     }));
-    $("#l-count").textContent = lItems.length + " of 10" + (lItems.length >= 10 ? ". The list is full; remove one to add another." : ".");
+  }
+  function lDraw() {
+    var kind = $("#l-kind").value;
+    var med = kind === "songs" ? "music" : kind;
+    function ok(id) { var p = lPick(id); return p && p.e.medium === med && (kind === "songs" || id.indexOf("::") < 0); }
+    lItems = lItems.filter(ok); lHm = lHm.filter(ok);
+    lRows($("#l-items"), lItems, true);
+    lRows($("#l-hm"), lHm, false);
+    $("#l-count").textContent = lItems.length + " of 10" + (lItems.length >= 10 ? ". The top 10 is full." : ".");
+    $("#l-hmcount").textContent = lHm.length ? lHm.length + (lHm.length === 1 ? " mention" : " mentions") + " (up to " + HM_MAX + "). Not ranked; order them however you like." : "None yet. Switch below to \u201cTo honorable mentions\u201d to add some.";
+    Array.prototype.forEach.call(document.querySelectorAll("#l-to button"), function (bt) { bt.setAttribute("aria-pressed", String(bt.getAttribute("data-to") === lTo)); });
     lFind();
   }
   function lFind() {
     var box = $("#l-found"), q = $("#l-q").value.trim().toLowerCase(), kind = $("#l-kind").value, y = $("#l-year").value.trim();
-    if (lItems.length >= 10) { box.replaceChildren(); return; }
+    if (lFull()) { box.replaceChildren(h("p", { class: "hint", text: lTo === "hm" ? "Honorable mentions are full. Remove one to add another." : "The top 10 is full. Remove one, or switch to honorable mentions to keep adding." })); return; }
     if (kind === "songs" && lOpenAlbum) { lTracks(box); return; }
     var med = kind === "songs" ? "music" : kind;
-    var pool = state.entries.filter(function (e) { return e.medium === med && lItems.indexOf(e.id) < 0; });
+    var pool = state.entries.filter(function (e) { return e.medium === med && !lHas(e.id); });
     if (q) pool = pool.filter(function (e) { return (e.title + " " + e.creator).toLowerCase().indexOf(q) >= 0; });
     else pool = pool.filter(function (e) { return (e.loggedOn || "").slice(0, 4) === y || (e.released || "").slice(0, 4) === y; });
     pool.sort(function (a, b) { return (b.rating - a.rating) || a.title.localeCompare(b.title); });
@@ -1668,7 +1705,7 @@ a.btn { display: inline-block; text-decoration: none; }
     var want = lOpenAlbum;
     albumTracks(e).then(function (ts) {
       if (lOpenAlbum !== want) return;
-      var left = ts.filter(function (t) { return lItems.indexOf(e.id + "::" + t) < 0; });
+      var left = ts.filter(function (t) { return !lHas(e.id + "::" + t); });
       list.replaceChildren.apply(list, left.length ? left.map(function (t, i) {
         return h("button", { type: "button", onclick: function () { lAdd(e.id + "::" + t); } }, t, " ", h("small", { text: String(ts.indexOf(t) + 1) }));
       }) : [h("p", { class: "hint", text: ts.length ? "You've added every song from this one." : "Couldn't find a tracklist for this album. Type the song name below." })]);
@@ -1681,6 +1718,7 @@ a.btn { display: inline-block; text-decoration: none; }
     listDlg = listDlg || $("#listDlg");
     lEdit = l; lConfirmDel = false;
     lItems = l ? l.items.slice() : [];
+    lHm = l && l.hm ? l.hm.slice() : []; lTo = "top";
     $("#l-year").value = l ? l.year : String(new Date().getFullYear());
     $("#l-kind").value = l ? l.kind : "film";
     $("#l-q").value = ""; $("#l-err").textContent = ""; lOpenAlbum = null;
@@ -1689,6 +1727,7 @@ a.btn { display: inline-block; text-decoration: none; }
     if (typeof listDlg.showModal === "function") listDlg.showModal(); else listDlg.setAttribute("open", "");
   }
   function closeListEditor() { if (typeof listDlg.close === "function") listDlg.close(); else listDlg.removeAttribute("open"); }
+  $("#l-to").addEventListener("click", function (ev) { var t = ev.target.closest("button"); if (!t) return; lTo = t.getAttribute("data-to"); lOpenAlbum = null; lDraw(); });
   $("#l-kind").addEventListener("change", function () { lOpenAlbum = null; lDraw(); });
   $("#l-year").addEventListener("input", lFind);
   $("#l-q").addEventListener("input", function () { lOpenAlbum = null; lFind(); });
@@ -1701,7 +1740,7 @@ a.btn { display: inline-block; text-decoration: none; }
     if (!lItems.length) { $("#l-err").textContent = "Add at least one pick."; return; }
     var dupe = state.lists.filter(function (x) { return x.year === y && x.kind === kind && (!lEdit || x.id !== lEdit.id); })[0];
     if (dupe) { $("#l-err").textContent = "You already have a " + (kind === "music" ? "top albums" : kind === "songs" ? "top songs" : "top films") + " list for " + y + ". Edit that one instead."; return; }
-    var rec = { id: lEdit ? lEdit.id : "list-" + randHex().slice(0, 12), year: y, kind: kind, items: lItems.slice(0, 10), updatedAt: Date.now() };
+    var rec = { id: lEdit ? lEdit.id : "list-" + randHex().slice(0, 12), year: y, kind: kind, items: lItems.slice(0, 10), hm: lHm.slice(0, HM_MAX), updatedAt: Date.now() };
     var i = state.lists.findIndex(function (x) { return x.id === rec.id; });
     if (i >= 0) state.lists[i] = rec; else state.lists.push(rec);
     if (!saveLocalLists()) { $("#l-err").textContent = "This browser couldn't save the list."; return; }
