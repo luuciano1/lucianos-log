@@ -244,6 +244,9 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--ink); outlin
 @media (min-width: 900px) { .yr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 64px; } }
 @media (min-width: 1300px) { .yr-grid:has(> .lcard:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; } }
 .lcard-h { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 0 0 18px; }
+.found .trk { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 4px 0 8px; }
+.found .alb small::after { content: " · pick a song ›"; }
+.rk-from { display: block; font: 400 12px/1.3 var(--sans); color: var(--ink-soft); margin-top: 2px; }
 .lcard-h h3 { margin: 0; font: 700 clamp(20px, 2.4vw, 28px)/1.05 var(--sans); letter-spacing: -.03em; text-transform: lowercase; }
 .rk { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .rk > li { border-top: 1px solid var(--rule); }
@@ -514,7 +517,7 @@ a.btn { display: inline-block; text-decoration: none; }
     </div>
     <div class="f">
       <label for="l-q">Add from your log</label>
-      <input class="in" id="l-q" type="search" autocomplete="off" placeholder="Search your films or albums">
+      <input class="in" id="l-q" type="search" autocomplete="off" placeholder="Search your log">
       <div class="found" id="l-found"></div>
     </div>
     <p class="err" id="l-err" role="alert"></p>
@@ -1545,18 +1548,20 @@ a.btn { display: inline-block; text-decoration: none; }
     if (el) el.scrollIntoView({ block: "start", behavior: "smooth" });
   }
   function listCard(l, byId) {
-    var picks = l.items.map(function (id) { return byId[id]; }).filter(Boolean);
+    var picks = l.items.map(function (id) { return lPick(id, byId); }).filter(Boolean);
     return h("article", { class: "lcard" },
       h("div", { class: "lcard-h" },
         h("h3", { text: listName(l, picks.length) }),
         state.canWrite ? h("button", { class: "btn ghost small", type: "button", onclick: function () { openListEditor(l); } }, "Edit") : null),
-      picks.length ? h("ol", { class: "rk" }, picks.map(function (e, i) {
+      picks.length ? h("ol", { class: "rk" }, picks.map(function (p, i) {
+        var e = p.e;
         return h("li", null, h("button", { class: "rk-row", type: "button", title: "Open " + e.title, onclick: function () { jumpTo(e); } },
           h("span", { class: "rk-n", text: String(i + 1) }),
           tileNode(e),
           h("span", { class: "rk-txt" },
-            h("span", { class: "rk-t", text: e.title || "Untitled" }),
+            h("span", { class: "rk-t", text: p.title || "Untitled" }),
             e.creator ? h("span", { class: "rk-by", text: e.creator }) : null,
+            p.from ? h("span", { class: "rk-from", text: "from " + p.from }) :
             isRated(e) ? h("span", { class: "rating" }, stars(e.rating, 12, e.zero), h("span", { class: "num", text: e.rating.toFixed(1) })) : null)));
       })) : h("p", { class: "hint", text: "Nothing on this list yet." }));
   }
@@ -1591,16 +1596,38 @@ a.btn { display: inline-block; text-decoration: none; }
 
   /* list editor */
   var listDlg = null, lEdit = null, lItems = [], lConfirmDel = false;
+  /* a list item is an entry id, or "<albumId>::<song title>" for a song off an album */
+  function lPick(id, byId) {
+    var k = id.indexOf("::");
+    if (k < 0) { var e = byId ? byId[id] : lEntry(id); return e ? { e: e, title: e.title, from: "" } : null; }
+    var a = byId ? byId[id.slice(0, k)] : lEntry(id.slice(0, k));
+    return a ? { e: a, title: id.slice(k + 2), from: a.title } : null;
+  }
+  var trackCache = {}, lOpenAlbum = null;
+  async function albumTracks(e) {
+    if (trackCache[e.id]) return trackCache[e.id];
+    var q = "releasegroup:" + mbQ(e.title) + (e.creator ? " AND artist:" + mbQ(e.creator) : "");
+    var sr = await mbGet("release-group?limit=5&query=" + encodeURIComponent(q));
+    var rg = (sr["release-groups"] || []).filter(function (x) { return x.score >= 80; })[0];
+    if (!rg) return (trackCache[e.id] = []);
+    await mbSleep(1000);
+    var rel = await mbGet("release?release-group=" + rg.id + "&inc=recordings&limit=10");
+    var rs = (rel.releases || []).slice().sort(function (a, b) { return (a.status === "Official" ? 0 : 1) - (b.status === "Official" ? 0 : 1); });
+    var seen = {}, out = [];
+    (rs[0] && rs[0].media || []).forEach(function (m) { (m.tracks || []).forEach(function (t) { var n = (t.title || "").trim(); if (n && !seen[n.toLowerCase()]) { seen[n.toLowerCase()] = 1; out.push(n); } }); });
+    return (trackCache[e.id] = out);
+  }
+  function lAdd(id) { if (lItems.length < 10 && lItems.indexOf(id) < 0) { lItems.push(id); $("#l-q").value = ""; lOpenAlbum = null; lDraw(); } }
   function lEntry(id) { for (var i = 0; i < state.entries.length; i++) if (state.entries[i].id === id) return state.entries[i]; return null; }
   function lDraw() {
     var ol = $("#l-items"), kind = $("#l-kind").value;
     var med = kind === "songs" ? "music" : kind;
-    lItems = lItems.filter(function (id) { var e = lEntry(id); return e && e.medium === med; });
+    lItems = lItems.filter(function (id) { var p = lPick(id); return p && p.e.medium === med && (kind === "songs" || id.indexOf("::") < 0); });
     ol.replaceChildren.apply(ol, lItems.map(function (id, i) {
-      var e = lEntry(id);
+      var p = lPick(id), e = p.e;
       return h("li", null,
         h("span", { class: "n", text: String(i + 1) }),
-        h("span", { class: "nm" }, e.title, e.creator ? h("small", { text: e.creator }) : null),
+        h("span", { class: "nm" }, p.title, h("small", { text: [e.creator, p.from ? "from " + p.from : ""].filter(Boolean).join(" · ") })),
         h("span", { class: "mv" },
           h("button", { type: "button", "aria-label": "Move up", disabled: i === 0, onclick: function () { lItems.splice(i - 1, 0, lItems.splice(i, 1)[0]); lDraw(); } }, "↑"),
           h("button", { type: "button", "aria-label": "Move down", disabled: i === lItems.length - 1, onclick: function () { lItems.splice(i + 1, 0, lItems.splice(i, 1)[0]); lDraw(); } }, "↓"),
@@ -1612,36 +1639,59 @@ a.btn { display: inline-block; text-decoration: none; }
   function lFind() {
     var box = $("#l-found"), q = $("#l-q").value.trim().toLowerCase(), kind = $("#l-kind").value, y = $("#l-year").value.trim();
     if (lItems.length >= 10) { box.replaceChildren(); return; }
+    if (kind === "songs" && lOpenAlbum) { lTracks(box); return; }
     var med = kind === "songs" ? "music" : kind;
     var pool = state.entries.filter(function (e) { return e.medium === med && lItems.indexOf(e.id) < 0; });
-    /* songs: suggest singles (search still finds anything) */
-    if (kind === "songs" && !q) pool = pool.filter(function (e) { return e.kind === "Single"; });
     if (q) pool = pool.filter(function (e) { return (e.title + " " + e.creator).toLowerCase().indexOf(q) >= 0; });
     else pool = pool.filter(function (e) { return (e.loggedOn || "").slice(0, 4) === y || (e.released || "").slice(0, 4) === y; });
     pool.sort(function (a, b) { return (b.rating - a.rating) || a.title.localeCompare(b.title); });
-    var res = pool.slice(0, 12).map(function (e) {
-      return h("button", { type: "button", onclick: function () { if (lItems.length < 10) { lItems.push(e.id); $("#l-q").value = ""; lDraw(); } } },
-        e.title, " ", h("small", { text: [e.creator, isRated(e) ? e.rating.toFixed(1) + "★" : ""].filter(Boolean).join(" · ") }));
+    var songs = kind === "songs";
+    if (songs) pool = pool.filter(function (e) { return e.kind === "Single"; }).slice(0, 12).concat(pool.filter(function (e) { return e.kind !== "Single"; }).slice(0, 12));
+    var res = pool.slice(0, songs ? 24 : 12).map(function (e) {
+      var alb = songs && e.kind !== "Single";
+      return h("button", { type: "button", class: alb ? "alb" : null, onclick: function () { if (alb) { lOpenAlbum = e.id; lFind(); } else lAdd(e.id); } },
+        e.title, " ", h("small", { text: [e.creator, alb ? "" : isRated(e) ? e.rating.toFixed(1) + "★" : ""].filter(Boolean).join(" · ") }));
     });
-    if (!res.length) res = [h("p", { class: "hint", text: q ? "Nothing in your log matches that." : "Your highest rated " + (kind === "music" ? "albums" : kind === "songs" ? "songs" : "films") + " from " + (y || "that year") + " show up here. Search to find anything else." })];
-    else if (!q) res.unshift(h("p", { class: "hint", text: "Highest rated from " + y + ". Tap to add, or search for anything else." }));
+    if (!res.length) res = [h("p", { class: "hint", text: q ? "Nothing in your log matches that." : "Your highest rated " + (kind === "music" ? "albums" : songs ? "singles and albums" : "films") + " from " + (y || "that year") + " show up here. Search to find anything else." })];
+    else if (!q) res.unshift(h("p", { class: "hint", text: songs ? "Singles from " + y + ", then albums: tap an album to pick a song off it. Or search for anything else." : "Highest rated from " + y + ". Tap to add, or search for anything else." }));
     box.replaceChildren.apply(box, res);
   }
+  function lTracks(box) {
+    var e = lEntry(lOpenAlbum);
+    if (!e) { lOpenAlbum = null; lFind(); return; }
+    var back = h("button", { type: "button", class: "btn ghost small", onclick: function () { lOpenAlbum = null; lFind(); } }, "‹ Back");
+    var own = h("input", { class: "in", type: "text", placeholder: "Or type the song name", autocomplete: "off" });
+    var addOwn = h("button", { type: "button", class: "btn small", onclick: function () { var t = own.value.trim(); if (t) lAdd(e.id + "::" + t); } }, "Add");
+    own.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); addOwn.click(); } });
+    var list = h("div", null, h("p", { class: "hint", text: "Getting the tracklist…" }));
+    box.replaceChildren(h("p", { class: "hint" }, "Songs on ", h("b", { text: e.title }), e.creator ? " by " + e.creator : ""), list, h("div", { class: "trk" }, own, addOwn, back));
+    var want = lOpenAlbum;
+    albumTracks(e).then(function (ts) {
+      if (lOpenAlbum !== want) return;
+      var left = ts.filter(function (t) { return lItems.indexOf(e.id + "::" + t) < 0; });
+      list.replaceChildren.apply(list, left.length ? left.map(function (t, i) {
+        return h("button", { type: "button", onclick: function () { lAdd(e.id + "::" + t); } }, t, " ", h("small", { text: String(ts.indexOf(t) + 1) }));
+      }) : [h("p", { class: "hint", text: ts.length ? "You've added every song from this one." : "Couldn't find a tracklist for this album. Type the song name below." })]);
+    }).catch(function () {
+      if (lOpenAlbum === want) list.replaceChildren(h("p", { class: "hint", text: "Couldn't reach MusicBrainz for the tracklist. Type the song name below." }));
+    });
+  }
+
   function openListEditor(l) {
     listDlg = listDlg || $("#listDlg");
     lEdit = l; lConfirmDel = false;
     lItems = l ? l.items.slice() : [];
     $("#l-year").value = l ? l.year : String(new Date().getFullYear());
     $("#l-kind").value = l ? l.kind : "film";
-    $("#l-q").value = ""; $("#l-err").textContent = "";
+    $("#l-q").value = ""; $("#l-err").textContent = ""; lOpenAlbum = null;
     $("#l-del").hidden = !l; $("#l-del").textContent = "Delete list";
     lDraw();
     if (typeof listDlg.showModal === "function") listDlg.showModal(); else listDlg.setAttribute("open", "");
   }
   function closeListEditor() { if (typeof listDlg.close === "function") listDlg.close(); else listDlg.removeAttribute("open"); }
-  $("#l-kind").addEventListener("change", function () { lDraw(); });
+  $("#l-kind").addEventListener("change", function () { lOpenAlbum = null; lDraw(); });
   $("#l-year").addEventListener("input", lFind);
-  $("#l-q").addEventListener("input", lFind);
+  $("#l-q").addEventListener("input", function () { lOpenAlbum = null; lFind(); });
   $("#l-cancel").addEventListener("click", function () { closeListEditor(); });
   $("#listDlg").addEventListener("click", function (ev) { if (ev.target === ev.currentTarget) closeListEditor(); });
   $("#listForm").addEventListener("submit", function (ev) {
